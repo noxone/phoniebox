@@ -7,6 +7,7 @@ const route = useRoute()
 
 const navItems = [
   { label: 'Media', path: '/media' },
+  { label: 'Playlists', path: '/playlists' },
   { label: 'Radio', path: '/radio' },
   { label: 'Settings', path: '/settings' },
 ]
