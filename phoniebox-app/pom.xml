@@ -33,10 +33,6 @@
       <groupId>eu.noxone.phoniebox</groupId>
       <artifactId>phoniebox-gpio</artifactId>
     </dependency>
-    <dependency>
-      <groupId>eu.noxone.phoniebox</groupId>
-      <artifactId>phoniebox-playlist</artifactId>
-    </dependency>
 
     <!-- HTTP client (provider + timeout settings REST resource) -->
     <dependency>

@@ -17,7 +17,6 @@
     <module>phoniebox-settings</module>
     <module>phoniebox-audio</module>
     <module>phoniebox-gpio</module>
-    <module>phoniebox-playlist</module>
     <module>phoniebox-http</module>
     <module>phoniebox-frontend</module>
     <module>phoniebox-app</module>
@@ -114,11 +113,6 @@
       <dependency>
         <groupId>eu.noxone.phoniebox</groupId>
         <artifactId>phoniebox-gpio</artifactId>
-        <version>${phoniebox.version}</version>
-      </dependency>
-      <dependency>
-        <groupId>eu.noxone.phoniebox</groupId>
-        <artifactId>phoniebox-playlist</artifactId>
         <version>${phoniebox.version}</version>
       </dependency>
       <dependency>

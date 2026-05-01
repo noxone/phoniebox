@@ -55,7 +55,6 @@ This is a **Maven multi-module Quarkus application** with a **Vue 3 SPA frontend
 | `phoniebox-media` | Fully implemented media file CRUD feature |
 | `phoniebox-audio` | Audio playback via `javax.sound.sampled` |
 | `phoniebox-gpio` | Placeholder — future pi4j GPIO/button control |
-| `phoniebox-playlist` | Placeholder — future playlist management |
 | `phoniebox-settings` | Generic key/value settings persistence; exposes `GetSettingUseCase` / `SetSettingUseCase` |
 | `phoniebox-http` | Shared OkHttp client (`HttpClientProvider`) with settings-backed timeout configuration; exposes `GET/PUT /api/http/timeouts`. **Every module that makes outbound HTTP requests must depend on this module instead of wiring OkHttp directly.** |
 | `phoniebox-app` | **Only runnable module.** Assembles all feature modules, configures SQLite + Flyway, serves the built Vue SPA as static files |
