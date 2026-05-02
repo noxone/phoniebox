@@ -3,14 +3,12 @@ package eu.noxone.phoniebox.app.playback;
 import eu.noxone.phoniebox.audio.application.PlaybackState;
 import eu.noxone.phoniebox.audio.application.port.in.PlaybackControlUseCase;
 import eu.noxone.phoniebox.audio.application.port.out.TrackCompletionPort;
-import eu.noxone.phoniebox.playlist.application.port.in.GetPlaylistItemsUseCase;
 import eu.noxone.phoniebox.playlist.application.port.in.GetPlaylistUseCase;
-import eu.noxone.phoniebox.playlist.domain.model.playlist.ItemType;
+import eu.noxone.phoniebox.playlist.application.port.in.ResolvePlaylistItemsUseCase;
+import eu.noxone.phoniebox.playlist.application.port.in.ResolvedPlaylistItem;
 import eu.noxone.phoniebox.playlist.domain.model.playlist.Playlist;
-import eu.noxone.phoniebox.playlist.domain.model.playlist.PlaylistItem;
 import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.inject.Inject;
-import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
 
@@ -33,10 +31,11 @@ public class PlaylistPlaybackOrchestrator implements TrackCompletionPort {
 
   private final PlaybackControlUseCase playbackControl;
   private final GetPlaylistUseCase getPlaylist;
-  private final GetPlaylistItemsUseCase getPlaylistItems;
+  private final ResolvePlaylistItemsUseCase resolveItems;
 
   // All state guarded by 'this'
   private List<PlayableTrack> tracks = List.of();
+  private List<ResolvedPlaylistItem> resolvedTracks = List.of();
   private int position = 0;
   private UUID activePlaylistId = null;
   private String activePlaylistName = null;
@@ -45,10 +44,10 @@ public class PlaylistPlaybackOrchestrator implements TrackCompletionPort {
   public PlaylistPlaybackOrchestrator(
       final PlaybackControlUseCase playbackControl,
       final GetPlaylistUseCase getPlaylist,
-      final GetPlaylistItemsUseCase getPlaylistItems) {
+      final ResolvePlaylistItemsUseCase resolveItems) {
     this.playbackControl = playbackControl;
     this.getPlaylist = getPlaylist;
-    this.getPlaylistItems = getPlaylistItems;
+    this.resolveItems = resolveItems;
   }
 
   /** Called by the audio service when a track ends naturally (not stopped by the user). */
@@ -75,8 +74,14 @@ public class PlaylistPlaybackOrchestrator implements TrackCompletionPort {
             .findById(playlistId)
             .orElseThrow(() -> new IllegalArgumentException("Playlist not found: " + playlistId));
 
-    List<PlayableTrack> resolved = resolveItems(playlistId, 0);
-    if (resolved.isEmpty()) {
+    List<ResolvedPlaylistItem> resolved = resolveItems.resolve(playlistId);
+    List<PlayableTrack> playable =
+        resolved.stream()
+            .filter(i -> "MEDIA_FILE".equals(i.itemType()))
+            .map(i -> new PlayableTrack("MEDIA_FILE", i.mediaFileId()))
+            .toList();
+
+    if (playable.isEmpty()) {
       throw new IllegalStateException(
           "Playlist contains no directly playable items (only media files are supported)");
     }
@@ -85,9 +90,10 @@ public class PlaylistPlaybackOrchestrator implements TrackCompletionPort {
     synchronized (this) {
       activePlaylistId = playlistId;
       activePlaylistName = playlist.getName().getValue();
-      tracks = resolved;
+      tracks = playable;
+      resolvedTracks = resolved;
       position = 0;
-      first = resolved.get(0);
+      first = playable.get(0);
     }
     return playbackControl.play(first.kind(), first.id());
   }
@@ -125,6 +131,10 @@ public class PlaylistPlaybackOrchestrator implements TrackCompletionPort {
         position < tracks.size() - 1);
   }
 
+  public synchronized List<ResolvedPlaylistItem> getResolvedTracks() {
+    return List.copyOf(resolvedTracks);
+  }
+
   public synchronized void clear() {
     clearState();
   }
@@ -133,27 +143,7 @@ public class PlaylistPlaybackOrchestrator implements TrackCompletionPort {
     activePlaylistId = null;
     activePlaylistName = null;
     tracks = List.of();
+    resolvedTracks = List.of();
     position = 0;
-  }
-
-  private List<PlayableTrack> resolveItems(final UUID playlistId, final int depth) {
-    if (depth > 4) return List.of();
-    List<PlaylistItem> items;
-    try {
-      items = getPlaylistItems.getItems(playlistId);
-    } catch (Exception e) {
-      return List.of();
-    }
-    List<PlayableTrack> result = new ArrayList<>();
-    for (PlaylistItem item : items) {
-      if (ItemType.MEDIA_FILE.equals(item.getItemType()) && item.getMediaFileId() != null) {
-        result.add(new PlayableTrack("MEDIA_FILE", item.getMediaFileId().toUUID()));
-      } else if (ItemType.PLAYLIST.equals(item.getItemType())
-          && item.getIncludedPlaylistId() != null) {
-        result.addAll(resolveItems(item.getIncludedPlaylistId().getValue(), depth + 1));
-      }
-      // DIRECTORY_FILE: no UUID, not playable via current audio API
-    }
-    return result;
   }
 }

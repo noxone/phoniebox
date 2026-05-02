@@ -2,6 +2,18 @@
 
 This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
 
+## Core Design Principle: Server-Side Logic
+
+All controlling logic, business rules, and data transformations must reside on the server (Java backend). The Vue frontend is purely a display and trigger layer:
+
+- The UI **may** perform lightweight client-side checks (e.g., disabling a button when a required field is empty) to improve usability.
+- The UI **must not** contain business logic, derive computed state from raw data, or perform transformations that the backend should own.
+- Every operation that changes state must be validated and executed on the server. The frontend simply reflects what the server reports.
+
+Concrete examples of this principle:
+- Playlist flattening (resolving nested PLAYLIST references into a flat file list) is done by the backend and exposed via `GET /api/playlists/{id}/resolved`. The frontend fetches and displays the result.
+- Playback control, auto-advance, and position tracking live entirely in `PlaylistPlaybackOrchestrator` on the server.
+
 ## Build Commands
 
 ```bash

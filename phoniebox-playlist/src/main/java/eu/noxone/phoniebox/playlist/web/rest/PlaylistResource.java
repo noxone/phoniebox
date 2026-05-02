@@ -11,6 +11,8 @@ import eu.noxone.phoniebox.playlist.application.port.in.GetPlaylistUseCase;
 import eu.noxone.phoniebox.playlist.application.port.in.ListPlaylistsUseCase;
 import eu.noxone.phoniebox.playlist.application.port.in.RemovePlaylistItemUseCase;
 import eu.noxone.phoniebox.playlist.application.port.in.ReorderPlaylistItemsUseCase;
+import eu.noxone.phoniebox.playlist.application.port.in.ResolvePlaylistItemsUseCase;
+import eu.noxone.phoniebox.playlist.application.port.in.ResolvedPlaylistItem;
 import eu.noxone.phoniebox.playlist.application.port.in.UpdatePlaylistCommand;
 import eu.noxone.phoniebox.playlist.application.port.in.UpdatePlaylistUseCase;
 import eu.noxone.phoniebox.playlist.application.port.out.MediaFileInfo;
@@ -52,6 +54,7 @@ public class PlaylistResource {
   private final GetPlaylistItemsUseCase getItemsUseCase;
   private final GetDirectoryPlaylistItemsUseCase getDirItemsUseCase;
   private final ListPlaylistsUseCase listPlaylistsUseCase;
+  private final ResolvePlaylistItemsUseCase resolveUseCase;
 
   @Inject
   public PlaylistResource(
@@ -64,7 +67,8 @@ public class PlaylistResource {
       final RemovePlaylistItemUseCase removeItemUseCase,
       final ReorderPlaylistItemsUseCase reorderUseCase,
       final GetPlaylistItemsUseCase getItemsUseCase,
-      final GetDirectoryPlaylistItemsUseCase getDirItemsUseCase) {
+      final GetDirectoryPlaylistItemsUseCase getDirItemsUseCase,
+      final ResolvePlaylistItemsUseCase resolveUseCase) {
     this.createUseCase = createUseCase;
     this.updateUseCase = updateUseCase;
     this.getUseCase = getUseCase;
@@ -76,6 +80,7 @@ public class PlaylistResource {
     this.getItemsUseCase = getItemsUseCase;
     this.getDirItemsUseCase = getDirItemsUseCase;
     this.listPlaylistsUseCase = listUseCase;
+    this.resolveUseCase = resolveUseCase;
   }
 
   @GET
@@ -174,6 +179,18 @@ public class PlaylistResource {
               }
             })
         .orElse(Response.status(Response.Status.NOT_FOUND).build());
+  }
+
+  @GET
+  @Path("/{id}/resolved")
+  public Response getResolvedItems(@PathParam("id") final UUID id) {
+    if (getUseCase.findById(id).isEmpty()) {
+      return Response.status(Response.Status.NOT_FOUND).build();
+    }
+    List<ResolvedPlaylistItem> items = resolveUseCase.resolve(id);
+    List<ResolvedPlaylistItemResponse> response =
+        items.stream().map(ResolvedPlaylistItemResponse::from).toList();
+    return Response.ok(response).build();
   }
 
   @POST

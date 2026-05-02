@@ -120,3 +120,19 @@ export async function reorderPlaylistItems(playlistId: string, orderedItemIds: s
   })
   if (!res.ok) throw new Error(`Failed to reorder playlist items: ${res.status}`)
 }
+
+export interface ResolvedPlaylistItem {
+  itemType: 'MEDIA_FILE' | 'DIRECTORY_FILE'
+  mediaFileId: string | null
+  fileName: string
+  trackTitle: string | null
+  trackArtist: string | null
+  durationSeconds: number | null
+  sourcePlaylistName: string | null
+}
+
+export async function getResolvedPlaylistItems(id: string): Promise<ResolvedPlaylistItem[]> {
+  const res = await fetch(`/api/playlists/${id}/resolved`)
+  if (!res.ok) throw new Error(`Failed to get resolved playlist items: ${res.status}`)
+  return res.json()
+}

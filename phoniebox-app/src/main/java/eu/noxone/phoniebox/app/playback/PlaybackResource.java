@@ -3,6 +3,7 @@ package eu.noxone.phoniebox.app.playback;
 import eu.noxone.phoniebox.app.playback.PlaylistPlaybackOrchestrator.PlaylistContext;
 import eu.noxone.phoniebox.audio.application.PlaybackState;
 import eu.noxone.phoniebox.audio.application.port.in.PlaybackControlUseCase;
+import eu.noxone.phoniebox.playlist.application.port.in.ResolvedPlaylistItem;
 import jakarta.inject.Inject;
 import jakarta.ws.rs.GET;
 import jakarta.ws.rs.POST;
@@ -11,6 +12,7 @@ import jakarta.ws.rs.PathParam;
 import jakarta.ws.rs.Produces;
 import jakarta.ws.rs.core.MediaType;
 import jakarta.ws.rs.core.Response;
+import java.util.List;
 import java.util.UUID;
 
 /**
@@ -55,6 +57,12 @@ public class PlaybackResource {
     }
   }
 
+  @GET
+  @Path("/tracks")
+  public List<ResolvedTrackResponse> getTracks() {
+    return orchestrator.getResolvedTracks().stream().map(ResolvedTrackResponse::from).toList();
+  }
+
   @POST
   @Path("/next")
   public Response next() {
@@ -74,6 +82,27 @@ public class PlaybackResource {
       return Response.ok(PlaybackResponse.of(state, orchestrator.getContext())).build();
     } catch (IllegalStateException e) {
       return Response.status(Response.Status.CONFLICT).entity(e.getMessage()).build();
+    }
+  }
+
+  public record ResolvedTrackResponse(
+      String itemType,
+      UUID mediaFileId,
+      String fileName,
+      String trackTitle,
+      String trackArtist,
+      Integer durationSeconds,
+      String sourcePlaylistName) {
+
+    static ResolvedTrackResponse from(final ResolvedPlaylistItem item) {
+      return new ResolvedTrackResponse(
+          item.itemType(),
+          item.mediaFileId(),
+          item.fileName(),
+          item.trackTitle(),
+          item.trackArtist(),
+          item.durationSeconds(),
+          item.sourcePlaylistName());
     }
   }
 

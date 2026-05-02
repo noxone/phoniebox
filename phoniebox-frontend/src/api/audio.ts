@@ -71,6 +71,22 @@ export async function stopPlayback(): Promise<PlaybackState> {
   return audioPost('/stop')
 }
 
+export interface ResolvedTrack {
+  itemType: string
+  mediaFileId: string | null
+  fileName: string
+  trackTitle: string | null
+  trackArtist: string | null
+  durationSeconds: number | null
+  sourcePlaylistName: string | null
+}
+
+export async function getPlaybackTracks(): Promise<ResolvedTrack[]> {
+  const res = await fetch(`${PLAYBACK_BASE}/tracks`)
+  if (!res.ok) throw new Error(`Playback API error: ${res.status}`)
+  return res.json()
+}
+
 /** Start playing a playlist from its first item. */
 export async function playPlaylist(playlistId: string): Promise<PlaybackState> {
   return playbackPost(`/playlists/${playlistId}`)

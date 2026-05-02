@@ -3,14 +3,15 @@ import { ref, reactive, onMounted, onUnmounted, computed } from 'vue'
 import {
   listPlaylists, createPlaylist, updatePlaylist, deletePlaylist,
   getPlaylistItems, addPlaylistItem, removePlaylistItem, reorderPlaylistItems,
-  type Playlist, type PlaylistItem, type SortField, type SortDirection,
+  getResolvedPlaylistItems,
+  type Playlist, type PlaylistItem, type ResolvedPlaylistItem, type SortField, type SortDirection,
 } from '@/api/playlists'
 import {
   listDirectorySources, configureDirectorySource, updateDirectorySource,
   deleteDirectorySource, scanDirectorySource, type DirectorySource,
 } from '@/api/directorySources'
 import { listMediaFiles, type MediaFile } from '@/api/media'
-import { getPlaybackState, playPlaylist, type PlaybackState } from '@/api/audio'
+import { getPlaybackState, playPlaylist, getPlaybackTracks, type PlaybackState, type ResolvedTrack } from '@/api/audio'
 
 const playlists = ref<Playlist[]>([])
 const selectedPlaylist = ref<Playlist | null>(null)
@@ -24,6 +25,9 @@ const error = ref<string | null>(null)
 const itemError = ref<string | null>(null)
 const playbackState = ref<PlaybackState | null>(null)
 const playingPlaylistId = ref<string | null>(null)
+const resolvedTracks = ref<ResolvedTrack[]>([])
+type FlatEditorItem = ResolvedPlaylistItem & { outerIdx: number | null }
+const flatEditorItems = ref<FlatEditorItem[]>([])
 let playbackPollTimer: ReturnType<typeof setInterval> | null = null
 
 const showCreatePlaylist = ref(false)
@@ -68,6 +72,31 @@ async function load() {
   }
 }
 
+function assignOuterIndices(resolved: ResolvedPlaylistItem[], rawItems: PlaylistItem[]): FlatEditorItem[] {
+  // Build queues of raw indices per mediaFileId so duplicate entries are consumed in order
+  const idxQueues = new Map<string, number[]>()
+  rawItems.forEach((item, idx) => {
+    if (item.itemType === 'MEDIA_FILE' && item.mediaFileId) {
+      const q = idxQueues.get(item.mediaFileId) ?? []
+      q.push(idx)
+      idxQueues.set(item.mediaFileId, q)
+    }
+  })
+  return resolved.map(item => {
+    if (item.sourcePlaylistName === null && item.mediaFileId) {
+      const q = idxQueues.get(item.mediaFileId)
+      const outerIdx = q && q.length > 0 ? q.shift()! : null
+      return { ...item, outerIdx }
+    }
+    return { ...item, outerIdx: null }
+  })
+}
+
+async function loadFlatEditorItems(id: string) {
+  const resolved = await getResolvedPlaylistItems(id)
+  flatEditorItems.value = assignOuterIndices(resolved, playlistItems.value)
+}
+
 async function selectPlaylist(pl: Playlist) {
   selectedPlaylist.value = pl
   showAddItem.value = false
@@ -75,6 +104,7 @@ async function selectPlaylist(pl: Playlist) {
   itemsLoading.value = true
   try {
     playlistItems.value = await getPlaylistItems(pl.id)
+    await loadFlatEditorItems(pl.id)
   } catch (e) {
     itemError.value = String(e)
   } finally {
@@ -168,6 +198,7 @@ async function submitAddItem() {
       : { itemType: 'PLAYLIST' as const, includedPlaylistId: addItemPlaylistId.value }
     const item = await addPlaylistItem(selectedPlaylist.value.id, payload)
     playlistItems.value.push(item)
+    await loadFlatEditorItems(selectedPlaylist.value.id)
     showAddItem.value = false
   } catch (e) {
     addItemError.value = String(e)
@@ -182,6 +213,7 @@ async function removeItem(item: PlaylistItem) {
     await removePlaylistItem(selectedPlaylist.value.id, item.itemId)
     playlistItems.value = playlistItems.value.filter(i => i.itemId !== item.itemId)
     playlistItems.value.forEach((i, idx) => { i.position = idx })
+    await loadFlatEditorItems(selectedPlaylist.value.id)
   } catch (e) {
     itemError.value = String(e)
   }
@@ -202,6 +234,7 @@ async function moveItem(idx: number, direction: -1 | 1) {
     itemError.value = String(e)
     playlistItems.value = await getPlaylistItems(selectedPlaylist.value.id)
   }
+  await loadFlatEditorItems(selectedPlaylist.value.id)
 }
 
 function openCreateDirSource() {
@@ -317,10 +350,20 @@ const addablePlaylistItems = computed(() =>
   playlists.value.filter(p => p.id !== selectedPlaylist.value?.id)
 )
 
+const isPlayingSelected = computed(() =>
+  !!playbackState.value?.currentPlaylistId &&
+  playbackState.value.currentPlaylistId === selectedPlaylist.value?.id
+)
+
 async function refreshPlaybackState() {
   try {
     playbackState.value = await getPlaybackState()
     playingPlaylistId.value = playbackState.value.currentPlaylistId
+    if (isPlayingSelected.value) {
+      resolvedTracks.value = await getPlaybackTracks()
+    } else {
+      resolvedTracks.value = []
+    }
   } catch {
     // silently ignore
   }
@@ -550,48 +593,76 @@ onUnmounted(() => {
             No items in this playlist.
           </div>
 
+          <!-- Resolved flat list — shown during active playback of this playlist -->
+          <div v-else-if="isPlayingSelected && resolvedTracks.length > 0" class="space-y-1">
+            <div
+              v-for="(track, idx) in resolvedTracks"
+              :key="(track.mediaFileId ?? '') + idx"
+              class="flex items-center gap-3 px-3 py-2 rounded-lg transition-colors"
+              :class="playbackState?.currentPlaylistPosition === idx
+                ? 'bg-indigo-900/40 border border-indigo-700/50'
+                : 'bg-gray-800/40'"
+            >
+              <span class="text-xs text-gray-600 w-5 text-right shrink-0 tabular-nums">{{ idx + 1 }}</span>
+              <div class="flex-1 min-w-0">
+                <div class="text-sm text-gray-200 truncate">{{ track.trackTitle ?? track.fileName }}</div>
+                <div class="text-xs text-gray-500 truncate">{{ track.trackArtist ?? '' }}</div>
+              </div>
+              <span
+                v-if="track.sourcePlaylistName"
+                class="text-xs px-1.5 py-0.5 rounded shrink-0 bg-purple-900/50 text-purple-300"
+              >
+                via {{ track.sourcePlaylistName }}
+              </span>
+            </div>
+          </div>
+
+          <!-- Structural editor view — flat, fully expanded, no PLAYLIST rows -->
           <div v-else class="space-y-1">
             <div
-              v-for="(item, idx) in playlistItems"
-              :key="item.itemId ?? idx"
+              v-for="(item, idx) in flatEditorItems"
+              :key="(item.mediaFileId ?? '') + idx + String(item.sourcePlaylistName)"
               class="flex items-center gap-3 px-3 py-2 rounded-lg transition-colors group"
-              :class="playingPlaylistId === selectedPlaylist.id
-                && playbackState?.currentPlaylistPosition === idx
-                && item.itemType === 'MEDIA_FILE'
-                  ? 'bg-indigo-900/40 border border-indigo-700/50'
-                  : 'bg-gray-800/40 hover:bg-gray-800/70'"
+              :class="item.outerIdx !== null ? 'bg-gray-800/40 hover:bg-gray-800/70' : 'bg-gray-800/20'"
             >
-              <span class="text-xs text-gray-600 w-5 text-right shrink-0 tabular-nums">{{ (item.position ?? idx) + 1 }}</span>
+              <span class="text-xs text-gray-600 w-5 text-right shrink-0 tabular-nums">{{ idx + 1 }}</span>
 
               <span
                 class="text-xs px-1.5 py-0.5 rounded shrink-0 font-mono"
-                :class="item.itemType === 'MEDIA_FILE'
-                  ? 'bg-blue-900/50 text-blue-300'
-                  : item.itemType === 'PLAYLIST'
-                    ? 'bg-purple-900/50 text-purple-300'
-                    : 'bg-gray-700 text-gray-400'"
+                :class="item.itemType === 'MEDIA_FILE' ? 'bg-blue-900/50 text-blue-300' : 'bg-gray-700 text-gray-400'"
               >
-                {{ item.itemType === 'MEDIA_FILE' ? 'FILE' : item.itemType === 'PLAYLIST' ? 'LIST' : 'DIR' }}
+                {{ item.itemType === 'MEDIA_FILE' ? 'FILE' : 'DIR' }}
               </span>
 
               <div class="flex-1 min-w-0">
-                <div class="text-sm text-gray-200 truncate">{{ itemLabel(item) }}</div>
-                <div class="text-xs text-gray-500 truncate">{{ itemSubLabel(item) }}</div>
+                <div class="text-sm truncate" :class="item.outerIdx !== null ? 'text-gray-200' : 'text-gray-400'">
+                  {{ item.trackTitle ?? item.fileName }}
+                </div>
+                <div v-if="item.trackArtist" class="text-xs text-gray-500 truncate">
+                  {{ item.trackArtist }}
+                </div>
               </div>
 
-              <span v-if="item.durationSeconds" class="text-xs text-gray-500 shrink-0 tabular-nums">
+              <span
+                v-if="item.sourcePlaylistName"
+                class="text-xs px-1.5 py-0.5 rounded shrink-0 bg-purple-900/40 text-purple-400"
+              >
+                from {{ item.sourcePlaylistName }}
+              </span>
+
+              <span v-if="item.durationSeconds != null" class="text-xs text-gray-500 shrink-0 tabular-nums">
                 {{ formatDuration(item.durationSeconds) }}
               </span>
 
               <div
-                v-if="selectedPlaylist.type === 'MODIFIABLE'"
+                v-if="item.outerIdx !== null && selectedPlaylist.type === 'MODIFIABLE'"
                 class="flex items-center gap-0.5 opacity-0 group-hover:opacity-100 transition-opacity shrink-0"
               >
                 <button
                   class="p-1 rounded text-gray-500 hover:text-gray-200 hover:bg-gray-700 transition-colors disabled:opacity-30"
-                  :disabled="idx === 0"
+                  :disabled="item.outerIdx === 0"
                   title="Move up"
-                  @click="moveItem(idx, -1)"
+                  @click="moveItem(item.outerIdx!, -1)"
                 >
                   <svg xmlns="http://www.w3.org/2000/svg" class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5">
                     <polyline points="18 15 12 9 6 15"/>
@@ -599,9 +670,9 @@ onUnmounted(() => {
                 </button>
                 <button
                   class="p-1 rounded text-gray-500 hover:text-gray-200 hover:bg-gray-700 transition-colors disabled:opacity-30"
-                  :disabled="idx === playlistItems.length - 1"
+                  :disabled="item.outerIdx === playlistItems.length - 1"
                   title="Move down"
-                  @click="moveItem(idx, 1)"
+                  @click="moveItem(item.outerIdx!, 1)"
                 >
                   <svg xmlns="http://www.w3.org/2000/svg" class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5">
                     <polyline points="6 9 12 15 18 9"/>
@@ -610,7 +681,7 @@ onUnmounted(() => {
                 <button
                   class="p-1 rounded text-gray-500 hover:text-red-400 hover:bg-gray-700 transition-colors ml-1"
                   title="Remove"
-                  @click="removeItem(item)"
+                  @click="removeItem(playlistItems[item.outerIdx!])"
                 >
                   <svg xmlns="http://www.w3.org/2000/svg" class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5">
                     <line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/>

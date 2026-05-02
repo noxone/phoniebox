@@ -3,7 +3,8 @@
     "allow": [
       "Bash(mvn clean:*)",
       "Bash(mvn test *)",
-      "mcp__serena__get_symbols_overview"
+      "mcp__serena__get_symbols_overview",
+      "Bash(npm run *)"
     ]
   }
 }
