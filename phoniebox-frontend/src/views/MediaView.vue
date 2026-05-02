@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { ref, reactive, onMounted, onUnmounted } from 'vue'
 import { listMediaFiles, uploadMediaFile, updateMediaFileTags, deleteMediaFile, type MediaFile, type UpdateTagsPayload } from '@/api/media'
-import { getPlaybackState, playTrack, resumePlayback, pausePlayback, stopPlayback, type PlaybackState } from '@/api/audio'
+import { getPlaybackState, playTrack, resumePlayback, pausePlayback, stopPlayback, IDLE_STATE, type PlaybackState } from '@/api/audio'
 
 const MEDIA_FILE_KIND = 'MEDIA_FILE'
 
@@ -16,7 +16,7 @@ const editForm = reactive<UpdateTagsPayload>({ trackTitle: null, trackArtist: nu
 const saving   = ref(false)
 
 // Playback state
-const playback = ref<PlaybackState>({ status: 'IDLE', currentTrackKind: null, currentTrackId: null })
+const playback = ref<PlaybackState>({ ...IDLE_STATE })
 const playbackBusy = ref(false)
 let pollTimer: ReturnType<typeof setInterval> | null = null
 
@@ -132,7 +132,7 @@ async function remove(id: string) {
     await deleteMediaFile(id)
     files.value = files.value.filter(f => f.id !== id)
     if (playback.value.currentTrackKind === MEDIA_FILE_KIND && playback.value.currentTrackId === id) {
-      playback.value = { status: 'IDLE', currentTrackKind: null, currentTrackId: null }
+      playback.value = { ...IDLE_STATE }
     }
   } catch (e) {
     error.value = String(e)

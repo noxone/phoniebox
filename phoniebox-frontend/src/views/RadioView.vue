@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { ref, reactive, onMounted } from 'vue'
 import { listStreams, addStream, deleteStream, type AudioStream } from '@/api/streams'
-import { playTrack, getPlaybackState, pausePlayback, resumePlayback, type PlaybackState } from '@/api/audio'
+import { playTrack, getPlaybackState, pausePlayback, resumePlayback, IDLE_STATE, type PlaybackState } from '@/api/audio'
 
 const AUDIO_STREAM_KIND = 'AUDIO_STREAM'
 
@@ -12,7 +12,7 @@ const adding    = ref(false)
 const showForm  = ref(false)
 const form      = reactive({ name: '', url: '', mimeType: 'audio/mpeg' })
 
-const playback      = ref<PlaybackState>({ status: 'IDLE', currentTrackKind: null, currentTrackId: null })
+const playback      = ref<PlaybackState>({ ...IDLE_STATE })
 const playbackBusy  = ref(false)
 
 async function load() {

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref, reactive, onMounted, computed } from 'vue'
+import { ref, reactive, onMounted, onUnmounted, computed } from 'vue'
 import {
   listPlaylists, createPlaylist, updatePlaylist, deletePlaylist,
   getPlaylistItems, addPlaylistItem, removePlaylistItem, reorderPlaylistItems,
@@ -10,6 +10,7 @@ import {
   deleteDirectorySource, scanDirectorySource, type DirectorySource,
 } from '@/api/directorySources'
 import { listMediaFiles, type MediaFile } from '@/api/media'
+import { getPlaybackState, playPlaylist, type PlaybackState } from '@/api/audio'
 
 const playlists = ref<Playlist[]>([])
 const selectedPlaylist = ref<Playlist | null>(null)
@@ -21,6 +22,9 @@ const loading = ref(false)
 const itemsLoading = ref(false)
 const error = ref<string | null>(null)
 const itemError = ref<string | null>(null)
+const playbackState = ref<PlaybackState | null>(null)
+const playingPlaylistId = ref<string | null>(null)
+let playbackPollTimer: ReturnType<typeof setInterval> | null = null
 
 const showCreatePlaylist = ref(false)
 const createForm = reactive({ name: '', sortField: 'DEFAULT' as SortField, sortDirection: 'ASC' as SortDirection })
@@ -313,7 +317,33 @@ const addablePlaylistItems = computed(() =>
   playlists.value.filter(p => p.id !== selectedPlaylist.value?.id)
 )
 
-onMounted(load)
+async function refreshPlaybackState() {
+  try {
+    playbackState.value = await getPlaybackState()
+    playingPlaylistId.value = playbackState.value.currentPlaylistId
+  } catch {
+    // silently ignore
+  }
+}
+
+async function startPlaylistPlayback(pl: Playlist) {
+  error.value = null
+  try {
+    playbackState.value = await playPlaylist(pl.id)
+    playingPlaylistId.value = pl.id
+  } catch (e) {
+    error.value = String(e)
+  }
+}
+
+onMounted(async () => {
+  await Promise.all([load(), refreshPlaybackState()])
+  playbackPollTimer = setInterval(refreshPlaybackState, 2000)
+})
+
+onUnmounted(() => {
+  if (playbackPollTimer !== null) clearInterval(playbackPollTimer)
+})
 </script>
 
 <template>
@@ -344,6 +374,17 @@ onMounted(load)
           :class="selectedPlaylist?.id === pl.id ? 'bg-indigo-600' : 'hover:bg-gray-800'"
           @click="selectPlaylist(pl)"
         >
+          <!-- Now-playing indicator -->
+          <span
+            v-if="playingPlaylistId === pl.id"
+            class="shrink-0 text-indigo-300"
+            title="Now playing"
+          >
+            <svg xmlns="http://www.w3.org/2000/svg" class="w-3 h-3" viewBox="0 0 24 24" fill="currentColor">
+              <polygon points="5,3 19,12 5,21"/>
+            </svg>
+          </span>
+
           <div class="flex-1 min-w-0">
             <div class="text-sm font-medium truncate" :class="selectedPlaylist?.id === pl.id ? 'text-white' : 'text-gray-200'">
               {{ pl.name }}
@@ -352,26 +393,43 @@ onMounted(load)
               {{ pl.type === 'DIRECTORY_BASED' ? 'Auto · ' : '' }}{{ pl.sortField }} {{ pl.sortDirection }}
             </div>
           </div>
-          <div v-if="pl.type === 'MODIFIABLE'" class="flex gap-0.5 opacity-0 group-hover:opacity-100 transition-opacity shrink-0" @click.stop>
+
+          <div class="flex gap-0.5 shrink-0" @click.stop>
+            <!-- Play button -->
             <button
-              class="p-1 rounded text-gray-400 hover:text-white hover:bg-gray-700 transition-colors"
-              title="Edit"
-              @click="openEditPlaylist(pl)"
+              class="p-1 rounded transition-colors"
+              :class="playingPlaylistId === pl.id
+                ? 'text-indigo-400'
+                : 'text-gray-500 opacity-0 group-hover:opacity-100 hover:text-green-400 hover:bg-gray-700'"
+              :title="playingPlaylistId === pl.id ? 'Now playing' : 'Play'"
+              @click="startPlaylistPlayback(pl)"
             >
-              <svg xmlns="http://www.w3.org/2000/svg" class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                <path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"/>
-                <path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z"/>
+              <svg xmlns="http://www.w3.org/2000/svg" class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="currentColor">
+                <polygon points="5,3 19,12 5,21"/>
               </svg>
             </button>
-            <button
-              class="p-1 rounded text-gray-400 hover:text-red-400 hover:bg-gray-700 transition-colors"
-              title="Delete"
-              @click="removePlaylist(pl)"
-            >
-              <svg xmlns="http://www.w3.org/2000/svg" class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                <polyline points="3 6 5 6 21 6"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2"/>
-              </svg>
-            </button>
+
+            <template v-if="pl.type === 'MODIFIABLE'">
+              <button
+                class="p-1 rounded text-gray-400 opacity-0 group-hover:opacity-100 hover:text-white hover:bg-gray-700 transition-colors"
+                title="Edit"
+                @click="openEditPlaylist(pl)"
+              >
+                <svg xmlns="http://www.w3.org/2000/svg" class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                  <path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"/>
+                  <path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z"/>
+                </svg>
+              </button>
+              <button
+                class="p-1 rounded text-gray-400 opacity-0 group-hover:opacity-100 hover:text-red-400 hover:bg-gray-700 transition-colors"
+                title="Delete"
+                @click="removePlaylist(pl)"
+              >
+                <svg xmlns="http://www.w3.org/2000/svg" class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                  <polyline points="3 6 5 6 21 6"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2"/>
+                </svg>
+              </button>
+            </template>
           </div>
         </div>
 
@@ -461,13 +519,25 @@ onMounted(load)
                 <span v-if="selectedPlaylist.sourcePath" class="font-mono ml-1">· {{ selectedPlaylist.sourcePath }}</span>
               </p>
             </div>
-            <button
-              v-if="selectedPlaylist.type === 'MODIFIABLE'"
-              class="shrink-0 px-3 py-1.5 bg-indigo-600 hover:bg-indigo-500 rounded-lg text-xs font-medium transition-colors"
-              @click="openAddItem"
-            >
-              + Add item
-            </button>
+            <div class="flex gap-2 shrink-0">
+              <button
+                class="px-3 py-1.5 bg-green-700 hover:bg-green-600 rounded-lg text-xs font-medium transition-colors flex items-center gap-1.5"
+                :class="playingPlaylistId === selectedPlaylist.id ? 'ring-1 ring-green-400' : ''"
+                @click="startPlaylistPlayback(selectedPlaylist)"
+              >
+                <svg xmlns="http://www.w3.org/2000/svg" class="w-3 h-3" viewBox="0 0 24 24" fill="currentColor">
+                  <polygon points="5,3 19,12 5,21"/>
+                </svg>
+                {{ playingPlaylistId === selectedPlaylist.id ? 'Playing' : 'Play' }}
+              </button>
+              <button
+                v-if="selectedPlaylist.type === 'MODIFIABLE'"
+                class="px-3 py-1.5 bg-indigo-600 hover:bg-indigo-500 rounded-lg text-xs font-medium transition-colors"
+                @click="openAddItem"
+              >
+                + Add item
+              </button>
+            </div>
           </div>
 
           <p v-if="itemError" class="mb-4 p-3 bg-red-900/40 border border-red-700 rounded-lg text-red-300 text-sm">
@@ -484,7 +554,12 @@ onMounted(load)
             <div
               v-for="(item, idx) in playlistItems"
               :key="item.itemId ?? idx"
-              class="flex items-center gap-3 px-3 py-2 rounded-lg bg-gray-800/40 hover:bg-gray-800/70 transition-colors group"
+              class="flex items-center gap-3 px-3 py-2 rounded-lg transition-colors group"
+              :class="playingPlaylistId === selectedPlaylist.id
+                && playbackState?.currentPlaylistPosition === idx
+                && item.itemType === 'MEDIA_FILE'
+                  ? 'bg-indigo-900/40 border border-indigo-700/50'
+                  : 'bg-gray-800/40 hover:bg-gray-800/70'"
             >
               <span class="text-xs text-gray-600 w-5 text-right shrink-0 tabular-nums">{{ (item.position ?? idx) + 1 }}</span>
 

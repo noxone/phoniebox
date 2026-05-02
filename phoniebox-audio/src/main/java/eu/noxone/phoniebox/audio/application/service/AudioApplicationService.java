@@ -11,11 +11,13 @@ import eu.noxone.phoniebox.audio.application.port.in.PlaybackControlUseCase;
 import eu.noxone.phoniebox.audio.application.port.in.SetMaxVolumeUseCase;
 import eu.noxone.phoniebox.audio.application.port.in.SetVolumeUseCase;
 import eu.noxone.phoniebox.audio.application.port.out.AudioStreamPort;
+import eu.noxone.phoniebox.audio.application.port.out.TrackCompletionPort;
 import eu.noxone.phoniebox.settings.application.port.in.GetSettingUseCase;
 import eu.noxone.phoniebox.settings.application.port.in.SetSettingCommand;
 import eu.noxone.phoniebox.settings.application.port.in.SetSettingUseCase;
 import eu.noxone.phoniebox.shared.domain.Playable;
 import jakarta.enterprise.context.ApplicationScoped;
+import jakarta.enterprise.inject.Instance;
 import jakarta.inject.Inject;
 import java.io.BufferedInputStream;
 import java.io.IOException;
@@ -74,6 +76,7 @@ public class AudioApplicationService
   private final AudioStreamPort streamPort;
   private final GetSettingUseCase getSetting;
   private final SetSettingUseCase setSetting;
+  private final Instance<TrackCompletionPort> completionPort;
 
   // ── All fields below are guarded by 'this' ────────────────────────────────
   private PlaybackStatus status = PlaybackStatus.IDLE;
@@ -93,10 +96,12 @@ public class AudioApplicationService
   public AudioApplicationService(
       final AudioStreamPort streamPort,
       final GetSettingUseCase getSetting,
-      final SetSettingUseCase setSetting) {
+      final SetSettingUseCase setSetting,
+      final Instance<TrackCompletionPort> completionPort) {
     this.streamPort = streamPort;
     this.getSetting = getSetting;
     this.setSetting = setSetting;
+    this.completionPort = completionPort;
     this.maxVolume =
         getSetting
             .getSetting(AudioSettingKeys.MAX_VOLUME)
@@ -296,13 +301,18 @@ public class AudioApplicationService
         line.stop();
         line.close();
       }
+      final boolean completedNaturally;
       synchronized (this) {
         if (activeLine == line) {
           activeLine = null;
         }
-        if (!stopRequested && status == PlaybackStatus.PLAYING) {
+        completedNaturally = !stopRequested && status == PlaybackStatus.PLAYING;
+        if (completedNaturally) {
           status = PlaybackStatus.IDLE;
         }
+      }
+      if (completedNaturally && !completionPort.isUnsatisfied()) {
+        completionPort.get().onTrackCompleted(kind, trackId);
       }
     }
   }

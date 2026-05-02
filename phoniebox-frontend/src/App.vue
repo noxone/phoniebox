@@ -1,7 +1,11 @@
 <script setup lang="ts">
 import { ref, onMounted, onUnmounted } from 'vue'
 import { useRoute } from 'vue-router'
-import { getPlaybackState, resumePlayback, pausePlayback, stopPlayback, getVolume, setVolume, type PlaybackState } from '@/api/audio'
+import {
+  getPlaybackState, resumePlayback, pausePlayback, stopPlayback,
+  playNextTrack, playPreviousTrack,
+  getVolume, setVolume, type PlaybackState,
+} from '@/api/audio'
 
 const route = useRoute()
 
@@ -12,7 +16,17 @@ const navItems = [
   { label: 'Settings', path: '/settings' },
 ]
 
-const playback = ref<PlaybackState>({ status: 'IDLE', currentTrackKind: null, currentTrackId: null })
+const playback = ref<PlaybackState>({
+  status: 'IDLE',
+  currentTrackKind: null,
+  currentTrackId: null,
+  currentPlaylistId: null,
+  currentPlaylistName: null,
+  currentPlaylistPosition: null,
+  playlistSize: null,
+  hasPrevious: false,
+  hasNext: false,
+})
 const playbackBusy = ref(false)
 const volume = ref(80)
 let pollTimer: ReturnType<typeof setInterval> | null = null
@@ -42,6 +56,26 @@ async function stop() {
   playbackBusy.value = true
   try {
     playback.value = await stopPlayback()
+  } finally {
+    playbackBusy.value = false
+  }
+}
+
+async function previous() {
+  if (playbackBusy.value) return
+  playbackBusy.value = true
+  try {
+    playback.value = await playPreviousTrack()
+  } finally {
+    playbackBusy.value = false
+  }
+}
+
+async function next() {
+  if (playbackBusy.value) return
+  playbackBusy.value = true
+  try {
+    playback.value = await playNextTrack()
   } finally {
     playbackBusy.value = false
   }
@@ -98,13 +132,39 @@ onUnmounted(() => {
           Nothing playing
         </div>
         <div v-else>
+          <!-- Playlist context -->
+          <div v-if="playback.currentPlaylistId" class="text-xs truncate mb-1.5">
+            <span class="text-gray-500 mr-1">♫</span>
+            <span class="text-gray-300 font-medium">{{ playback.currentPlaylistName }}</span>
+            <span class="text-gray-600 ml-1 tabular-nums">
+              {{ (playback.currentPlaylistPosition ?? 0) + 1 }}/{{ playback.playlistSize }}
+            </span>
+          </div>
+
+          <!-- Track kind label -->
           <div class="text-xs text-gray-400 truncate mb-2">
             <span class="uppercase tracking-wide text-gray-600 mr-1">
               {{ playback.status === 'PLAYING' ? 'Playing' : 'Paused' }}
             </span>
             <span class="text-gray-300">{{ playback.currentTrackKind?.replace('_', ' ') }}</span>
           </div>
-          <div class="flex items-center gap-2 justify-center">
+
+          <!-- Controls -->
+          <div class="flex items-center gap-1.5 justify-center">
+            <!-- Previous -->
+            <button
+              v-if="playback.hasPrevious"
+              class="w-8 h-8 flex items-center justify-center rounded-full text-gray-400
+                     hover:text-white hover:bg-gray-700 transition-colors disabled:opacity-40"
+              :disabled="playbackBusy"
+              title="Previous"
+              @click="previous"
+            >
+              <svg xmlns="http://www.w3.org/2000/svg" class="w-4 h-4" viewBox="0 0 24 24" fill="currentColor">
+                <polygon points="19,20 9,12 19,4"/><rect x="5" y="4" width="2" height="16" rx="1"/>
+              </svg>
+            </button>
+
             <!-- Play / Pause -->
             <button
               class="w-9 h-9 flex items-center justify-center rounded-full bg-indigo-600 hover:bg-indigo-500
@@ -119,9 +179,10 @@ onUnmounted(() => {
                 <polygon points="5,3 19,12 5,21"/>
               </svg>
             </button>
+
             <!-- Stop -->
             <button
-              class="w-9 h-9 flex items-center justify-center rounded-full bg-gray-700 hover:bg-gray-600
+              class="w-8 h-8 flex items-center justify-center rounded-full bg-gray-700 hover:bg-gray-600
                      transition-colors disabled:opacity-50"
               :disabled="playbackBusy"
               title="Stop"
@@ -129,6 +190,20 @@ onUnmounted(() => {
             >
               <svg xmlns="http://www.w3.org/2000/svg" class="w-4 h-4" viewBox="0 0 24 24" fill="currentColor">
                 <rect x="5" y="5" width="14" height="14" rx="1"/>
+              </svg>
+            </button>
+
+            <!-- Next -->
+            <button
+              v-if="playback.hasNext"
+              class="w-8 h-8 flex items-center justify-center rounded-full text-gray-400
+                     hover:text-white hover:bg-gray-700 transition-colors disabled:opacity-40"
+              :disabled="playbackBusy"
+              title="Next"
+              @click="next"
+            >
+              <svg xmlns="http://www.w3.org/2000/svg" class="w-4 h-4" viewBox="0 0 24 24" fill="currentColor">
+                <polygon points="5,4 15,12 5,20"/><rect x="17" y="4" width="2" height="16" rx="1"/>
               </svg>
             </button>
           </div>
