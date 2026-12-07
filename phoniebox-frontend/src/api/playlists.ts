@@ -129,6 +129,7 @@ export interface ResolvedPlaylistItem {
   trackArtist: string | null
   durationSeconds: number | null
   sourcePlaylistName: string | null
+  outerItemIndex: number
 }
 
 export async function getResolvedPlaylistItems(id: string): Promise<ResolvedPlaylistItem[]> {

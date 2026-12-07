@@ -92,7 +92,8 @@ public class PlaybackResource {
       String trackTitle,
       String trackArtist,
       Integer durationSeconds,
-      String sourcePlaylistName) {
+      String sourcePlaylistName,
+      int outerItemIndex) {
 
     static ResolvedTrackResponse from(final ResolvedPlaylistItem item) {
       return new ResolvedTrackResponse(
@@ -102,7 +103,8 @@ public class PlaybackResource {
           item.trackTitle(),
           item.trackArtist(),
           item.durationSeconds(),
-          item.sourcePlaylistName());
+          item.sourcePlaylistName(),
+          item.outerItemIndex());
     }
   }
 

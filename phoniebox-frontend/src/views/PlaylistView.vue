@@ -26,8 +26,11 @@ const itemError = ref<string | null>(null)
 const playbackState = ref<PlaybackState | null>(null)
 const playingPlaylistId = ref<string | null>(null)
 const resolvedTracks = ref<ResolvedTrack[]>([])
-type FlatEditorItem = ResolvedPlaylistItem & { outerIdx: number | null }
-const flatEditorItems = ref<FlatEditorItem[]>([])
+type EditorRow =
+  | { kind: 'top-file'; outerIdx: number; resolved: ResolvedPlaylistItem }
+  | { kind: 'playlist-ref'; outerIdx: number; rawItem: PlaylistItem }
+  | { kind: 'nested-file'; outerIdx: number; resolved: ResolvedPlaylistItem }
+const editorRows = ref<EditorRow[]>([])
 let playbackPollTimer: ReturnType<typeof setInterval> | null = null
 
 const showCreatePlaylist = ref(false)
@@ -72,29 +75,21 @@ async function load() {
   }
 }
 
-function assignOuterIndices(resolved: ResolvedPlaylistItem[], rawItems: PlaylistItem[]): FlatEditorItem[] {
-  // Build queues of raw indices per mediaFileId so duplicate entries are consumed in order
-  const idxQueues = new Map<string, number[]>()
-  rawItems.forEach((item, idx) => {
-    if (item.itemType === 'MEDIA_FILE' && item.mediaFileId) {
-      const q = idxQueues.get(item.mediaFileId) ?? []
-      q.push(idx)
-      idxQueues.set(item.mediaFileId, q)
-    }
-  })
-  return resolved.map(item => {
-    if (item.sourcePlaylistName === null && item.mediaFileId) {
-      const q = idxQueues.get(item.mediaFileId)
-      const outerIdx = q && q.length > 0 ? q.shift()! : null
-      return { ...item, outerIdx }
-    }
-    return { ...item, outerIdx: null }
-  })
-}
-
-async function loadFlatEditorItems(id: string) {
+async function loadEditorRows(id: string) {
   const resolved = await getResolvedPlaylistItems(id)
-  flatEditorItems.value = assignOuterIndices(resolved, playlistItems.value)
+  const rows: EditorRow[] = []
+  playlistItems.value.forEach((raw, outerIdx) => {
+    if (raw.itemType === 'MEDIA_FILE') {
+      const res = resolved.find(r => r.outerItemIndex === outerIdx)
+      if (res) rows.push({ kind: 'top-file', outerIdx, resolved: res })
+    } else if (raw.itemType === 'PLAYLIST') {
+      rows.push({ kind: 'playlist-ref', outerIdx, rawItem: raw })
+      resolved
+        .filter(r => r.outerItemIndex === outerIdx)
+        .forEach(res => rows.push({ kind: 'nested-file', outerIdx, resolved: res }))
+    }
+  })
+  editorRows.value = rows
 }
 
 async function selectPlaylist(pl: Playlist) {
@@ -104,7 +99,7 @@ async function selectPlaylist(pl: Playlist) {
   itemsLoading.value = true
   try {
     playlistItems.value = await getPlaylistItems(pl.id)
-    await loadFlatEditorItems(pl.id)
+    await loadEditorRows(pl.id)
   } catch (e) {
     itemError.value = String(e)
   } finally {
@@ -198,7 +193,7 @@ async function submitAddItem() {
       : { itemType: 'PLAYLIST' as const, includedPlaylistId: addItemPlaylistId.value }
     const item = await addPlaylistItem(selectedPlaylist.value.id, payload)
     playlistItems.value.push(item)
-    await loadFlatEditorItems(selectedPlaylist.value.id)
+    await loadEditorRows(selectedPlaylist.value.id)
     showAddItem.value = false
   } catch (e) {
     addItemError.value = String(e)
@@ -213,7 +208,7 @@ async function removeItem(item: PlaylistItem) {
     await removePlaylistItem(selectedPlaylist.value.id, item.itemId)
     playlistItems.value = playlistItems.value.filter(i => i.itemId !== item.itemId)
     playlistItems.value.forEach((i, idx) => { i.position = idx })
-    await loadFlatEditorItems(selectedPlaylist.value.id)
+    await loadEditorRows(selectedPlaylist.value.id)
   } catch (e) {
     itemError.value = String(e)
   }
@@ -234,7 +229,7 @@ async function moveItem(idx: number, direction: -1 | 1) {
     itemError.value = String(e)
     playlistItems.value = await getPlaylistItems(selectedPlaylist.value.id)
   }
-  await loadFlatEditorItems(selectedPlaylist.value.id)
+  await loadEditorRows(selectedPlaylist.value.id)
 }
 
 function openCreateDirSource() {
@@ -617,78 +612,119 @@ onUnmounted(() => {
             </div>
           </div>
 
-          <!-- Structural editor view — flat, fully expanded, no PLAYLIST rows -->
+          <!-- Structural editor view — shows top-level files, playlist refs, and their nested files -->
           <div v-else class="space-y-1">
-            <div
-              v-for="(item, idx) in flatEditorItems"
-              :key="(item.mediaFileId ?? '') + idx + String(item.sourcePlaylistName)"
-              class="flex items-center gap-3 px-3 py-2 rounded-lg transition-colors group"
-              :class="item.outerIdx !== null ? 'bg-gray-800/40 hover:bg-gray-800/70' : 'bg-gray-800/20'"
-            >
-              <span class="text-xs text-gray-600 w-5 text-right shrink-0 tabular-nums">{{ idx + 1 }}</span>
+            <template v-for="(row, idx) in editorRows" :key="row.kind + row.outerIdx + idx">
 
-              <span
-                class="text-xs px-1.5 py-0.5 rounded shrink-0 font-mono"
-                :class="item.itemType === 'MEDIA_FILE' ? 'bg-blue-900/50 text-blue-300' : 'bg-gray-700 text-gray-400'"
-              >
-                {{ item.itemType === 'MEDIA_FILE' ? 'FILE' : 'DIR' }}
-              </span>
-
-              <div class="flex-1 min-w-0">
-                <div class="text-sm truncate" :class="item.outerIdx !== null ? 'text-gray-200' : 'text-gray-400'">
-                  {{ item.trackTitle ?? item.fileName }}
-                </div>
-                <div v-if="item.trackArtist" class="text-xs text-gray-500 truncate">
-                  {{ item.trackArtist }}
-                </div>
-              </div>
-
-              <span
-                v-if="item.sourcePlaylistName"
-                class="text-xs px-1.5 py-0.5 rounded shrink-0 bg-purple-900/40 text-purple-400"
-              >
-                from {{ item.sourcePlaylistName }}
-              </span>
-
-              <span v-if="item.durationSeconds != null" class="text-xs text-gray-500 shrink-0 tabular-nums">
-                {{ formatDuration(item.durationSeconds) }}
-              </span>
-
+              <!-- PLAYLIST reference row — has move/delete buttons -->
               <div
-                v-if="item.outerIdx !== null && selectedPlaylist.type === 'MODIFIABLE'"
-                class="flex items-center gap-0.5 opacity-0 group-hover:opacity-100 transition-opacity shrink-0"
+                v-if="row.kind === 'playlist-ref'"
+                class="flex items-center gap-3 px-3 py-2 rounded-lg bg-gray-800/40 hover:bg-gray-800/70 transition-colors group"
               >
-                <button
-                  class="p-1 rounded text-gray-500 hover:text-gray-200 hover:bg-gray-700 transition-colors disabled:opacity-30"
-                  :disabled="item.outerIdx === 0"
-                  title="Move up"
-                  @click="moveItem(item.outerIdx!, -1)"
+                <span class="text-xs text-gray-600 w-5 text-right shrink-0 tabular-nums">{{ idx + 1 }}</span>
+                <span class="text-xs px-1.5 py-0.5 rounded shrink-0 font-mono bg-purple-900/50 text-purple-300">LIST</span>
+                <div class="flex-1 min-w-0">
+                  <div class="text-sm text-gray-200 truncate">{{ row.rawItem.includedPlaylistName ?? row.rawItem.includedPlaylistId }}</div>
+                </div>
+                <div
+                  v-if="selectedPlaylist.type === 'MODIFIABLE'"
+                  class="flex items-center gap-0.5 opacity-0 group-hover:opacity-100 transition-opacity shrink-0"
                 >
-                  <svg xmlns="http://www.w3.org/2000/svg" class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5">
-                    <polyline points="18 15 12 9 6 15"/>
-                  </svg>
-                </button>
-                <button
-                  class="p-1 rounded text-gray-500 hover:text-gray-200 hover:bg-gray-700 transition-colors disabled:opacity-30"
-                  :disabled="item.outerIdx === playlistItems.length - 1"
-                  title="Move down"
-                  @click="moveItem(item.outerIdx!, 1)"
-                >
-                  <svg xmlns="http://www.w3.org/2000/svg" class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5">
-                    <polyline points="6 9 12 15 18 9"/>
-                  </svg>
-                </button>
-                <button
-                  class="p-1 rounded text-gray-500 hover:text-red-400 hover:bg-gray-700 transition-colors ml-1"
-                  title="Remove"
-                  @click="removeItem(playlistItems[item.outerIdx!])"
-                >
-                  <svg xmlns="http://www.w3.org/2000/svg" class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5">
-                    <line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/>
-                  </svg>
-                </button>
+                  <button
+                    class="p-1 rounded text-gray-500 hover:text-gray-200 hover:bg-gray-700 transition-colors disabled:opacity-30"
+                    :disabled="row.outerIdx === 0"
+                    title="Move up"
+                    @click="moveItem(row.outerIdx, -1)"
+                  >
+                    <svg xmlns="http://www.w3.org/2000/svg" class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="18 15 12 9 6 15"/></svg>
+                  </button>
+                  <button
+                    class="p-1 rounded text-gray-500 hover:text-gray-200 hover:bg-gray-700 transition-colors disabled:opacity-30"
+                    :disabled="row.outerIdx === playlistItems.length - 1"
+                    title="Move down"
+                    @click="moveItem(row.outerIdx, 1)"
+                  >
+                    <svg xmlns="http://www.w3.org/2000/svg" class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="6 9 12 15 18 9"/></svg>
+                  </button>
+                  <button
+                    class="p-1 rounded text-gray-500 hover:text-red-400 hover:bg-gray-700 transition-colors ml-1"
+                    title="Remove"
+                    @click="removeItem(playlistItems[row.outerIdx])"
+                  >
+                    <svg xmlns="http://www.w3.org/2000/svg" class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+                  </button>
+                </div>
               </div>
-            </div>
+
+              <!-- Nested file row (from a referenced playlist) — read-only -->
+              <div
+                v-else-if="row.kind === 'nested-file'"
+                class="flex items-center gap-3 px-3 py-1.5 rounded-lg bg-gray-800/20 ml-4"
+              >
+                <span class="text-xs text-gray-700 w-5 text-right shrink-0 tabular-nums">{{ idx + 1 }}</span>
+                <span class="text-xs px-1.5 py-0.5 rounded shrink-0 font-mono bg-blue-900/30 text-blue-400">FILE</span>
+                <div class="flex-1 min-w-0">
+                  <div class="text-sm text-gray-400 truncate">{{ row.resolved.trackTitle ?? row.resolved.fileName }}</div>
+                  <div v-if="row.resolved.trackArtist" class="text-xs text-gray-600 truncate">{{ row.resolved.trackArtist }}</div>
+                </div>
+                <span class="text-xs px-1.5 py-0.5 rounded shrink-0 bg-purple-900/40 text-purple-400">
+                  from {{ row.resolved.sourcePlaylistName }}
+                </span>
+                <span v-if="row.resolved.durationSeconds != null" class="text-xs text-gray-600 shrink-0 tabular-nums">
+                  {{ formatDuration(row.resolved.durationSeconds) }}
+                </span>
+              </div>
+
+              <!-- Top-level file row — has move/delete buttons -->
+              <div
+                v-else
+                class="flex items-center gap-3 px-3 py-2 rounded-lg bg-gray-800/40 hover:bg-gray-800/70 transition-colors group"
+              >
+                <span class="text-xs text-gray-600 w-5 text-right shrink-0 tabular-nums">{{ idx + 1 }}</span>
+                <span
+                  class="text-xs px-1.5 py-0.5 rounded shrink-0 font-mono"
+                  :class="row.resolved.itemType === 'MEDIA_FILE' ? 'bg-blue-900/50 text-blue-300' : 'bg-gray-700 text-gray-400'"
+                >
+                  {{ row.resolved.itemType === 'MEDIA_FILE' ? 'FILE' : 'DIR' }}
+                </span>
+                <div class="flex-1 min-w-0">
+                  <div class="text-sm text-gray-200 truncate">{{ row.resolved.trackTitle ?? row.resolved.fileName }}</div>
+                  <div v-if="row.resolved.trackArtist" class="text-xs text-gray-500 truncate">{{ row.resolved.trackArtist }}</div>
+                </div>
+                <span v-if="row.resolved.durationSeconds != null" class="text-xs text-gray-500 shrink-0 tabular-nums">
+                  {{ formatDuration(row.resolved.durationSeconds) }}
+                </span>
+                <div
+                  v-if="selectedPlaylist.type === 'MODIFIABLE'"
+                  class="flex items-center gap-0.5 opacity-0 group-hover:opacity-100 transition-opacity shrink-0"
+                >
+                  <button
+                    class="p-1 rounded text-gray-500 hover:text-gray-200 hover:bg-gray-700 transition-colors disabled:opacity-30"
+                    :disabled="row.outerIdx === 0"
+                    title="Move up"
+                    @click="moveItem(row.outerIdx, -1)"
+                  >
+                    <svg xmlns="http://www.w3.org/2000/svg" class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="18 15 12 9 6 15"/></svg>
+                  </button>
+                  <button
+                    class="p-1 rounded text-gray-500 hover:text-gray-200 hover:bg-gray-700 transition-colors disabled:opacity-30"
+                    :disabled="row.outerIdx === playlistItems.length - 1"
+                    title="Move down"
+                    @click="moveItem(row.outerIdx, 1)"
+                  >
+                    <svg xmlns="http://www.w3.org/2000/svg" class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="6 9 12 15 18 9"/></svg>
+                  </button>
+                  <button
+                    class="p-1 rounded text-gray-500 hover:text-red-400 hover:bg-gray-700 transition-colors ml-1"
+                    title="Remove"
+                    @click="removeItem(playlistItems[row.outerIdx])"
+                  >
+                    <svg xmlns="http://www.w3.org/2000/svg" class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+                  </button>
+                </div>
+              </div>
+
+            </template>
           </div>
 
           <!-- Inline add item form -->

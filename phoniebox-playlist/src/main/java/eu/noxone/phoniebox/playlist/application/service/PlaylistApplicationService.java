@@ -262,7 +262,84 @@ public class PlaylistApplicationService
 
   @Override
   public List<ResolvedPlaylistItem> resolve(final UUID playlistId) {
-    return resolveRecursive(playlistId, 0, null);
+    Playlist playlist = playlistRepository.findById(PlaylistId.of(playlistId)).orElse(null);
+    if (playlist == null) return List.of();
+
+    if (!playlist.isModifiable()) {
+      Path dir = Path.of(playlist.getSourcePath().getValue());
+      List<ScannedFile> files;
+      try {
+        files = directoryScannerPort.scan(dir, false);
+      } catch (Exception e) {
+        return List.of();
+      }
+      files = sortScannedFiles(files, playlist.getSortField(), playlist.getSortDirection());
+      final List<ScannedFile> sortedFiles = files;
+      return java.util.stream.IntStream.range(0, sortedFiles.size())
+          .mapToObj(
+              i ->
+                  new ResolvedPlaylistItem(
+                      "DIRECTORY_FILE",
+                      null,
+                      sortedFiles.get(i).fileName(),
+                      null,
+                      null,
+                      null,
+                      null,
+                      i))
+          .toList();
+    }
+
+    List<PlaylistItem> items = itemRepository.findByPlaylistId(PlaylistId.of(playlistId));
+    items = applySorting(items, playlist.getSortField(), playlist.getSortDirection());
+
+    Set<UUID> mediaIds =
+        items.stream()
+            .filter(i -> ItemType.MEDIA_FILE.equals(i.getItemType()) && i.getMediaFileId() != null)
+            .map(i -> i.getMediaFileId().toUUID())
+            .collect(Collectors.toSet());
+    Map<UUID, MediaFileInfo> infoMap =
+        mediaIds.isEmpty() ? Map.of() : mediaFileInfoPort.findByIds(mediaIds);
+
+    List<ResolvedPlaylistItem> result = new ArrayList<>();
+    for (int i = 0; i < items.size(); i++) {
+      PlaylistItem item = items.get(i);
+      if (ItemType.MEDIA_FILE.equals(item.getItemType()) && item.getMediaFileId() != null) {
+        UUID id = item.getMediaFileId().toUUID();
+        MediaFileInfo info = infoMap.get(id);
+        result.add(
+            new ResolvedPlaylistItem(
+                "MEDIA_FILE",
+                id,
+                info != null ? info.fileName() : id.toString(),
+                info != null ? info.trackTitle() : null,
+                info != null ? info.trackArtist() : null,
+                info != null ? info.durationSeconds() : null,
+                null,
+                i));
+      } else if (ItemType.PLAYLIST.equals(item.getItemType())
+          && item.getIncludedPlaylistId() != null) {
+        UUID nestedId = item.getIncludedPlaylistId().getValue();
+        String nestedName =
+            playlistRepository
+                .findById(PlaylistId.of(nestedId))
+                .map(p -> p.getName().getValue())
+                .orElse(null);
+        for (ResolvedPlaylistItem nested : resolveRecursive(nestedId, 1, nestedName)) {
+          result.add(
+              new ResolvedPlaylistItem(
+                  nested.itemType(),
+                  nested.mediaFileId(),
+                  nested.fileName(),
+                  nested.trackTitle(),
+                  nested.trackArtist(),
+                  nested.durationSeconds(),
+                  nested.sourcePlaylistName(),
+                  i));
+        }
+      }
+    }
+    return result;
   }
 
   private List<ResolvedPlaylistItem> resolveRecursive(
@@ -273,7 +350,6 @@ public class PlaylistApplicationService
     if (playlist == null) return List.of();
 
     if (!playlist.isModifiable()) {
-      // Directory-based playlist: scan its directory and return files directly
       Path dir = Path.of(playlist.getSourcePath().getValue());
       List<ScannedFile> files;
       try {
@@ -286,7 +362,14 @@ public class PlaylistApplicationService
           .map(
               f ->
                   new ResolvedPlaylistItem(
-                      "DIRECTORY_FILE", null, f.fileName(), null, null, null, sourcePlaylistName))
+                      "DIRECTORY_FILE",
+                      null,
+                      f.fileName(),
+                      null,
+                      null,
+                      null,
+                      sourcePlaylistName,
+                      -1))
           .toList();
     }
 
@@ -315,7 +398,8 @@ public class PlaylistApplicationService
                         info != null ? info.trackTitle() : null,
                         info != null ? info.trackArtist() : null,
                         info != null ? info.durationSeconds() : null,
-                        sourcePlaylistName));
+                        sourcePlaylistName,
+                        -1));
               } else if (ItemType.PLAYLIST.equals(item.getItemType())
                   && item.getIncludedPlaylistId() != null) {
                 UUID nestedId = item.getIncludedPlaylistId().getValue();

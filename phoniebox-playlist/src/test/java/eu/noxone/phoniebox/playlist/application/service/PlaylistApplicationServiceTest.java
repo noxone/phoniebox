@@ -287,7 +287,6 @@ class PlaylistApplicationServiceTest {
       when(itemRepository.findByPlaylistId(playlist.getId()))
           .thenReturn(new ArrayList<>(List.of(item0, item1, item2)));
 
-      // Reverse the order
       service.reorder(
           playlist.getId().getValue(),
           List.of(item2.getId().getValue(), item0.getId().getValue(), item1.getId().getValue()));
@@ -298,10 +297,64 @@ class PlaylistApplicationServiceTest {
     }
 
     @Test
+    void reordersItemsAndCallsSaveAll() {
+      Playlist playlist = modifiablePlaylist("P");
+      PlaylistItem item0 = mediaFileItem(playlist.getId(), 0);
+      PlaylistItem item1 = mediaFileItem(playlist.getId(), 1);
+      List<PlaylistItem> items = new ArrayList<>(List.of(item0, item1));
+      when(itemRepository.findByPlaylistId(playlist.getId())).thenReturn(items);
+
+      service.reorder(
+          playlist.getId().getValue(), List.of(item1.getId().getValue(), item0.getId().getValue()));
+
+      verify(itemRepository).saveAll(List.of(item1, item0));
+    }
+
+    @Test
+    void reordersPlaylistReferenceItems() {
+      Playlist playlist = modifiablePlaylist("P");
+      Playlist inner = modifiablePlaylist("Inner");
+      PlaylistItem file = mediaFileItem(playlist.getId(), 0);
+      PlaylistItem ref = playlistRefItem(playlist.getId(), 1, inner.getId());
+
+      when(itemRepository.findByPlaylistId(playlist.getId()))
+          .thenReturn(new ArrayList<>(List.of(file, ref)));
+
+      service.reorder(
+          playlist.getId().getValue(), List.of(ref.getId().getValue(), file.getId().getValue()));
+
+      assertThat(ref.getPosition().getValue()).isEqualTo(0);
+      assertThat(file.getPosition().getValue()).isEqualTo(1);
+    }
+
+    @Test
+    void singleItemReorderIsNoOp() {
+      Playlist playlist = modifiablePlaylist("P");
+      PlaylistItem item = mediaFileItem(playlist.getId(), 0);
+      when(itemRepository.findByPlaylistId(playlist.getId()))
+          .thenReturn(new ArrayList<>(List.of(item)));
+
+      service.reorder(playlist.getId().getValue(), List.of(item.getId().getValue()));
+
+      assertThat(item.getPosition().getValue()).isEqualTo(0);
+      verify(itemRepository).saveAll(List.of(item));
+    }
+
+    @Test
     void rejectsUnknownItemId() {
       Playlist playlist = modifiablePlaylist("P");
       PlaylistItem item = mediaFileItem(playlist.getId(), 0);
       when(itemRepository.findByPlaylistId(playlist.getId())).thenReturn(List.of(item));
+
+      assertThatThrownBy(
+              () -> service.reorder(playlist.getId().getValue(), List.of(UUID.randomUUID())))
+          .isInstanceOf(IllegalArgumentException.class);
+    }
+
+    @Test
+    void rejectsEmptyPlaylistWithNonEmptyOrderList() {
+      Playlist playlist = modifiablePlaylist("P");
+      when(itemRepository.findByPlaylistId(playlist.getId())).thenReturn(List.of());
 
       assertThatThrownBy(
               () -> service.reorder(playlist.getId().getValue(), List.of(UUID.randomUUID())))
@@ -410,6 +463,11 @@ class PlaylistApplicationServiceTest {
   private static PlaylistItem mediaFileItem(final PlaylistId playlistId, final int position) {
     return PlaylistItem.forMediaFile(
         playlistId, position, MediaFileReference.of(UUID.randomUUID()));
+  }
+
+  private static PlaylistItem playlistRefItem(
+      final PlaylistId playlistId, final int position, final PlaylistId includedId) {
+    return PlaylistItem.forPlaylist(playlistId, position, includedId);
   }
 
   private static PlaylistItem mediaFileItemWithMediaId(

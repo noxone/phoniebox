@@ -79,6 +79,7 @@ export interface ResolvedTrack {
   trackArtist: string | null
   durationSeconds: number | null
   sourcePlaylistName: string | null
+  outerItemIndex: number
 }
 
 export async function getPlaybackTracks(): Promise<ResolvedTrack[]> {

@@ -10,7 +10,8 @@ public record ResolvedPlaylistItemResponse(
     String trackTitle,
     String trackArtist,
     Integer durationSeconds,
-    String sourcePlaylistName) {
+    String sourcePlaylistName,
+    int outerItemIndex) {
 
   public static ResolvedPlaylistItemResponse from(final ResolvedPlaylistItem item) {
     return new ResolvedPlaylistItemResponse(
@@ -20,6 +21,7 @@ public record ResolvedPlaylistItemResponse(
         item.trackTitle(),
         item.trackArtist(),
         item.durationSeconds(),
-        item.sourcePlaylistName());
+        item.sourcePlaylistName(),
+        item.outerItemIndex());
   }
 }

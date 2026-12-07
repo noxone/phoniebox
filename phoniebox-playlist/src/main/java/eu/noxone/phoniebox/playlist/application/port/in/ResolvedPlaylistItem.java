@@ -14,6 +14,9 @@ import java.util.UUID;
  * @param durationSeconds nullable; audio duration in seconds, if known
  * @param sourcePlaylistName null when the item is directly part of the requested playlist; the name
  *     of the inner playlist the item was pulled from otherwise
+ * @param outerItemIndex the 0-based index of the top-level structural item (MEDIA_FILE or PLAYLIST
+ *     reference) in the containing playlist that produced this entry; used by the UI to map
+ *     resolved entries back to their editable structural counterparts
  */
 public record ResolvedPlaylistItem(
     String itemType,
@@ -22,4 +25,5 @@ public record ResolvedPlaylistItem(
     String trackTitle,
     String trackArtist,
     Integer durationSeconds,
-    String sourcePlaylistName) {}
+    String sourcePlaylistName,
+    int outerItemIndex) {}

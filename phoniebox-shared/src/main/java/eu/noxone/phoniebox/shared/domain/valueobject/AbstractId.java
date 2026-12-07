@@ -19,7 +19,8 @@ import java.util.UUID;
  * }
  * }</pre>
  */
-public abstract class AbstractId extends DefaultDomainAttribute<UUID> {
+public abstract class AbstractId extends DefaultDomainAttribute<UUID>
+    implements Comparable<AbstractId> {
 
   protected AbstractId(final UUID value) {
     super(value);
@@ -28,5 +29,10 @@ public abstract class AbstractId extends DefaultDomainAttribute<UUID> {
   /** Returns the UUID as a lower-case hyphenated string. */
   public String asString() {
     return getValue().toString();
+  }
+
+  @Override
+  public int compareTo(final AbstractId other) {
+    return getValue().compareTo(other.getValue());
   }
 }
